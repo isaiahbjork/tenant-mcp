@@ -67,10 +67,29 @@ export function createMcpApp(deps: McpDeps): Hono {
 
   app.all(resource.pathname, async (c: Context) => {
     const auth = await gate(c.req.raw);
+    if (process.env.TENANT_MCP_LOG) logRequest(c, auth);
     if (auth instanceof Response) return auth;
     return handler.fetch(c.req.raw, { authInfo: auth, parsedBody: c.get("parsedBody") });
   });
   return app;
+}
+
+/** One line per MCP request on stderr (TENANT_MCP_LOG=1): who, which method, which protocol revision. */
+function logRequest(c: Context, auth: AuthInfo | Response): void {
+  const body = c.get("parsedBody") as
+    | {
+        method?: string;
+        params?: { _meta?: Record<string, unknown>; protocolVersion?: string; capabilities?: unknown };
+      }
+    | undefined;
+  const meta = body?.params?._meta ?? {};
+  const who = auth instanceof Response ? `HTTP ${auth.status}` : callerOf(auth).actor.userId;
+  const version = meta["io.modelcontextprotocol/protocolVersion"] ?? body?.params?.protocolVersion ?? "-";
+  const caps = meta["io.modelcontextprotocol/clientCapabilities"] ?? body?.params?.capabilities;
+  console.error(
+    `[mcp] ${new Date().toISOString()} ${c.req.method} ${body?.method ?? "-"} ${who} protocol=${version}` +
+      (caps ? ` client_capabilities=${JSON.stringify(caps)}` : ""),
+  );
 }
 
 /** Tells the model who it's acting for, so "my jobs" and "tomorrow" mean something. */

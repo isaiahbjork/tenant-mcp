@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 
 export type Db = PGlite;
@@ -13,6 +13,7 @@ const SCHEMA = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
  * the schema; an existing folder is opened as it is.
  */
 export async function openDb(dataDir?: string): Promise<Db> {
+  if (dataDir) mkdirSync(dataDir, { recursive: true });
   const db = dataDir ? new PGlite(dataDir) : new PGlite();
   await db.waitReady;
   const { rows } = await db.query<{ ok: boolean }>("select to_regclass('public.orgs') is not null as ok");
