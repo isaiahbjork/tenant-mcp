@@ -265,9 +265,14 @@ for (const [net, bits] of [
   NOT_PUBLIC.addSubnet(net, bits, "ipv4");
 }
 for (const [net, bits] of [
-  ["::", 127],
+  ["::", 96], // unspecified, loopback, IPv4-compatible
+  ["64:ff9b::", 96], // NAT64
+  ["64:ff9b:1::", 48],
+  ["100::", 64], // discard
+  ["2002::", 16], // 6to4
   ["fc00::", 7],
   ["fe80::", 10],
+  ["fec0::", 10], // site-local
   ["ff00::", 8],
 ] as const) {
   NOT_PUBLIC.addSubnet(net, bits, "ipv6");

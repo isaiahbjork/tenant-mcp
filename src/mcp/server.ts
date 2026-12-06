@@ -11,7 +11,7 @@ import {
 } from "@modelcontextprotocol/server";
 import type { Context, Hono } from "hono";
 import { SCOPES, SCOPE_TEXT } from "../app/policy.ts";
-import { authMetadata } from "../auth/server.ts";
+import { authMetadata } from "../auth/metadata.ts";
 import { isLoopbackHost } from "../auth/clients.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
@@ -66,7 +66,7 @@ export function createMcpApp(deps: McpDeps): Hono {
     } catch (e) {
       if (e instanceof RefusedCaller) {
         const { tool, args } = describeRequest(c.get("parsedBody"));
-        await deps.audit.record({
+        await deps.audit.recordRefusal({
           ...e.caller,
           tool,
           args,

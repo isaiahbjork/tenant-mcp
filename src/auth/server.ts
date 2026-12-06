@@ -1,9 +1,9 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import type { OAuthMetadata } from "@modelcontextprotocol/server";
 import { all, one, type Db } from "../db/index.ts";
 import { ROLE_SCOPES, SCOPES, isRole, isScope, type Role, type Scope } from "../app/policy.ts";
 import type { Config } from "../config.ts";
+import { authMetadata } from "./metadata.ts";
 import { checkPassword } from "./passwords.ts";
 import { ClientError, redirectAllowed, registerClient, resolveClient, type Client } from "./clients.ts";
 import { chooseOrgPage, consentPage, errorPage, loginPage, type OrgChoice } from "./pages.ts";
@@ -31,26 +31,6 @@ function pageCsp(redirect?: string): string {
     "frame-ancestors 'none'",
     "base-uri 'none'",
   ].join("; ");
-}
-
-export function authMetadata(config: Config): OAuthMetadata {
-  const i = config.issuer;
-  return {
-    issuer: i,
-    authorization_endpoint: `${i}/authorize`,
-    token_endpoint: `${i}/token`,
-    registration_endpoint: `${i}/register`,
-    revocation_endpoint: `${i}/revoke`,
-    jwks_uri: `${i}/jwks.json`,
-    scopes_supported: [...SCOPES],
-    response_types_supported: ["code"],
-    grant_types_supported: ["authorization_code", "refresh_token"],
-    token_endpoint_auth_methods_supported: ["none"],
-    revocation_endpoint_auth_methods_supported: ["none"],
-    code_challenge_methods_supported: ["S256"],
-    client_id_metadata_document_supported: true,
-    authorization_response_iss_parameter_supported: true,
-  } as OAuthMetadata;
 }
 
 interface AuthRequest {

@@ -10,6 +10,7 @@ import {
   type RequestStateCodec,
   type ScopeChallengeHandler,
   type ServerContext,
+  type StandardSchemaWithJSON,
   type ToolAnnotations,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -28,7 +29,7 @@ import {
   type JobPlan,
 } from "../app/jobs.ts";
 import type { Db, Queryable } from "../db/index.ts";
-import type { AuditLog, Outcome } from "./audit.ts";
+import type { AuditEvent, AuditLog, Outcome } from "./audit.ts";
 import type { RateLimiter } from "./limits.ts";
 import { callerOf } from "./verify.ts";
 
@@ -41,6 +42,11 @@ export interface ToolDeps {
   era: "legacy" | "modern";
   /** Seals the confirmation request create_job sends, so only an answer to it can create the job. */
   confirmations: Confirmations;
+}
+
+/** What the tool sees when a requestState came back and failed verification (expired, altered, other grant). */
+interface RejectedState {
+  rejected: string;
 }
 
 /** What create_job's requestState carries: which job the person was asked about, as a digest. */
@@ -67,8 +73,21 @@ export class Confirmations {
   });
   private readonly spent = new Map<string, number>();
 
-  /** For ServerOptions.requestState.verify: the SDK refuses a state that fails it before the tool runs. */
-  readonly verify = (state: string, ctx: ServerContext) => this.codec.verify(state, ctx);
+  /**
+   * For ServerOptions.requestState.verify. A state that fails (the codec says why: mac, expired, bind,
+   * malformed) reaches the tool as `{ rejected }` instead of an error, so it is logged and the person is
+   * asked again.
+   */
+  readonly verify = async (
+    state: string,
+    ctx: ServerContext,
+  ): Promise<PendingConfirmation | RejectedState> => {
+    try {
+      return await this.codec.verify(state, ctx);
+    } catch (e) {
+      return { rejected: e instanceof Error ? e.message : "invalid" };
+    }
+  };
 
   mint(plan: string, ctx: ServerContext): Promise<string> {
     return this.codec.mint({ tool: "create_job", plan, nonce: randomBytes(12).toString("base64url") }, ctx);
@@ -101,6 +120,11 @@ type RecordCall = (
 ) => Promise<void>;
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "a date written YYYY-MM-DD");
+/** Text that appears inside the confirmation form's sentence: one line, so it can't pose as more form. */
+const oneLine = z
+  .string()
+  .min(1)
+  .regex(/^[^\x00-\x1f\x7f-\x9f\u2028\u2029]*$/, "one line of text, without control characters");
 
 /**
  * The four tools. Each one goes through `guarded`: the organization's off switch, its rate limit, then
@@ -201,12 +225,11 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 
   const createShape = z
     .object({
-      customer: z.string().min(1).max(100).describe("An existing customer's name"),
-      title: z.string().min(1).max(120).describe('What the job is, e.g. "EV charger install"'),
+      customer: oneLine.max(100).describe("An existing customer's name"),
+      title: oneLine.max(120).describe('What the job is, e.g. "EV charger install"'),
       scheduled_for: date.describe("YYYY-MM-DD, today or later"),
       priority: z.enum(PRIORITIES).optional().describe("Default normal"),
-      assignee: z
-        .string()
+      assignee: oneLine
         .max(60)
         .optional()
         .describe("Part of a team member's name; leave out to leave it unassigned"),
@@ -243,11 +266,15 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 
       // An answer counts only if it comes back with the requestState this server sealed when it asked,
       // for this grant and this exact job, once. Anything else (an answer sent on the first call, after
-      // the arguments changed, or replayed after a job was created from it) is ignored and the person is
-      // asked again.
-      const pending = ctx.mcpReq.requestState<PendingConfirmation>();
-      const answered = pending?.tool === "create_job" && pending.plan === digest;
-      if (answered) {
+      // the arguments changed, with a state that doesn't verify, or replayed after a job was created from
+      // it) is ignored, logged, and the person is asked again.
+      const state = ctx.mcpReq.requestState<PendingConfirmation | RejectedState>();
+      const pending = state && "plan" in state && state.plan === digest ? state : undefined;
+      const answers = Object.keys(ctx.mcpReq.inputResponses ?? {}).length > 0;
+      let ignored: string | undefined;
+      if (state && "rejected" in state) {
+        ignored = `The confirmation state that came back didn't verify (${state.rejected}); it was ignored.`;
+      } else if (pending) {
         const answer = inputResponse(ctx.mcpReq.inputResponses, "confirm");
         if (answer.kind === "elicit" && answer.action !== "accept") {
           return refused(
@@ -256,19 +283,24 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
           );
         }
         const confirmed = acceptedContent(ctx.mcpReq.inputResponses, "confirm", Confirmation);
-        if (confirmed?.confirm === true && deps.confirmations.spend(pending.nonce)) {
-          const job = await insertJob(deps.db, actor, plan, (tx) => record({ outcome: "ok", rows: 1 }, tx));
-          return { result: json({ created: job, confirmed_by: actor.userName }), rows: 1, recorded: true };
-        }
-        if (confirmed && !confirmed.confirm)
+        if (confirmed?.confirm === true) {
+          if (deps.confirmations.spend(pending.nonce)) {
+            const job = await insertJob(deps.db, actor, plan, (tx) => record({ outcome: "ok", rows: 1 }, tx));
+            return { result: json({ created: job, confirmed_by: actor.userName }), rows: 1, recorded: true };
+          }
+          ignored = "The answer was for a confirmation already used to create a job; it was ignored.";
+        } else if (confirmed) {
           return refused("not_confirmed", "Not created: the box wasn't ticked.");
+        } else if (answers) {
+          ignored =
+            "The answer to the confirmation wasn't a form answer this server could read; it was ignored.";
+        }
+      } else if (state) {
+        ignored = "The confirmation that came back was for different job details; it was ignored.";
+      } else if (answers) {
+        ignored =
+          "An answer arrived without the confirmation this server sends with its form; it was ignored.";
       }
-      const ignored =
-        Object.keys(ctx.mcpReq.inputResponses ?? {}).length > 0
-          ? answered
-            ? "The answer was for a confirmation already used to create a job; it was ignored."
-            : "An answer arrived that wasn't for a confirmation this server sent for this job; it was ignored."
-          : undefined;
 
       // Ask the person, not the model. On 2026-07-28 connections the form travels in an input_required
       // result and the client retries the call with the answer, so no session is needed. A 2025-era
@@ -310,7 +342,7 @@ function stepUp(deps: ToolDeps, scope: Scope): ScopeChallengeHandler {
     const { actor, tokenScopes } = callerOf(authInfo);
     if (actor.scopes.includes(scope) || !ROLE_SCOPES[actor.role].includes(scope)) return undefined;
     const params = request.params as { name?: unknown; arguments?: unknown } | undefined;
-    await deps.audit.record({
+    await deps.audit.recordRefusal({
       orgId: actor.orgId,
       userId: actor.userId,
       clientId: actor.clientId,
@@ -337,6 +369,38 @@ interface ToolConfig<S extends z.ZodObject> {
   scopeChallenge: ScopeChallengeHandler;
 }
 
+/**
+ * Arguments that failed the tool's schema. The SDK would answer those itself, before any handler and so
+ * outside the audit log. `lenient` hands the failure to `guarded` instead, which logs an attempt like
+ * `org_id: "kestrel"` as `invalid` like any other refusal.
+ */
+class InvalidArguments {
+  readonly input: unknown;
+  readonly problems: string;
+
+  constructor(input: unknown, issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>) {
+    this.input = input;
+    this.problems = issues
+      .map((i) => `${i.path.map(String).join(".") || "arguments"}: ${i.message}`)
+      .join("; ");
+  }
+}
+
+/** The same schema to clients (tools/list advertises its JSON Schema), but validation never fails at the SDK. */
+function lenient<S extends z.ZodObject>(
+  schema: S,
+): StandardSchemaWithJSON<z.input<S>, z.infer<S> | InvalidArguments> {
+  return {
+    "~standard": {
+      ...schema["~standard"],
+      validate: (value: unknown) => {
+        const parsed = schema.safeParse(value);
+        return { value: parsed.success ? parsed.data : new InvalidArguments(value, parsed.error.issues) };
+      },
+    },
+  };
+}
+
 function define<S extends z.ZodObject>(
   server: McpServer,
   deps: ToolDeps,
@@ -344,7 +408,11 @@ function define<S extends z.ZodObject>(
   config: ToolConfig<S>,
   run: (args: z.infer<S>, actor: Actor, ctx: ServerContext, record: RecordCall) => Promise<Done>,
 ): void {
-  server.registerTool(tool, config, guarded(deps, tool, run) as never);
+  server.registerTool(
+    tool,
+    { ...config, inputSchema: lenient(config.inputSchema) },
+    guarded(deps, tool, run) as never,
+  );
 }
 
 function guarded<A>(
@@ -352,23 +420,33 @@ function guarded<A>(
   tool: string,
   run: (args: A, actor: Actor, ctx: ServerContext, record: RecordCall) => Promise<Done>,
 ) {
-  return async (args: A, ctx: ServerContext): Promise<Result> => {
+  return async (args: A | InvalidArguments, ctx: ServerContext): Promise<Result> => {
     const started = Date.now();
     const { actor, enabled, callsPerMinute } = callerOf(ctx.http?.authInfo);
+    const invalid = args instanceof InvalidArguments ? args : undefined;
     const base = {
       orgId: actor.orgId,
       userId: actor.userId,
       clientId: actor.clientId,
       grantId: actor.grantId,
       tool,
-      args,
+      args: invalid ? invalid.input : args,
     };
-    const record: RecordCall = (done, q) =>
-      deps.audit.record({ ...base, ...done, ms: Date.now() - started }, q);
+    // A row written inside the job's transaction is mirrored to the JSONL file only after the commit.
+    let written: AuditEvent | undefined;
+    const record: RecordCall = async (done, q) => {
+      written = { ...base, ...done, ms: Date.now() - started };
+      await deps.audit.insert(written, q);
+    };
     const finish = async (done: Done): Promise<Result> => {
-      if (!done.recorded) {
-        await record({ outcome: done.outcome ?? "ok", reason: done.reason, rows: done.rows }, deps.db);
-      }
+      if (done.recorded && written) deps.audit.mirror(written);
+      else
+        await deps.audit.record({
+          ...base,
+          ...done,
+          outcome: done.outcome ?? "ok",
+          ms: Date.now() - started,
+        });
       return done.result;
     };
 
@@ -386,8 +464,9 @@ function guarded<A>(
         ),
       );
     }
+    if (invalid) return finish(refused("invalid", `Invalid arguments for ${tool}: ${invalid.problems}.`));
     try {
-      return await finish(await run(args, actor, ctx, record));
+      return await finish(await run(args as A, actor, ctx, record));
     } catch (e) {
       if (e instanceof Refusal) return finish(refused(e.kind, e.message));
       await deps.audit.record({
@@ -424,7 +503,9 @@ function confirmText(plan: JobPlan, actor: Actor): string {
   return (
     `Create a job at ${actor.orgName}? "${plan.title}" for ${plan.customer} on ${plan.scheduled_for}, ` +
     `${plan.priority} priority, ${who}.` +
-    (plan.description ? `\n\nDescription: ${plan.description}` : " No description.")
+    (plan.description
+      ? `\n\nDescription, as the assistant wrote it (saved exactly like this):\n${plan.description}`
+      : " No description.")
   );
 }
 

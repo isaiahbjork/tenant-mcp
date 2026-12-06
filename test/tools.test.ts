@@ -51,6 +51,13 @@ describe("tenant isolation", () => {
     })) as { isError?: boolean; content: Array<{ text: string }> };
     expect(res.isError).toBe(true);
     expect(res.content[0]!.text).toMatch(/org_id/);
+    // Refused before any query, and on the record with what was sent.
+    expect((await audit("search_jobs")).at(-1)).toMatchObject({
+      user_id: "u_jordan",
+      args: { query: "panel", org_id: "alder" },
+      outcome: "invalid",
+      rows_returned: 0,
+    });
   });
 
   it("summarizes only the connected organization", async () => {
@@ -225,6 +232,18 @@ describe("create_job", () => {
       allowInputRequired: true,
     } as never)) as unknown as { resultType: string; requestState: string };
     expect(first.resultType).toBe("input_required");
+    const tampered = (await dana.client.callTool(
+      {
+        name: "create_job",
+        arguments: job,
+        inputResponses: accept,
+        requestState: `${first.requestState}x`,
+      } as never,
+      { allowInputRequired: true } as never,
+    )) as unknown as { resultType: string };
+    expect(tampered.resultType).toBe("input_required");
+    expect((await audit("create_job")).at(-1)!.reason).toContain("didn't verify");
+
     const retry = (await dana.client.callTool(
       {
         name: "create_job",
@@ -258,6 +277,15 @@ describe("create_job", () => {
     await dana.close();
   });
 
+  it("keeps the job's name and customer to one line, so they can't pose as more of the form", async () => {
+    const res = await call(people.jordan!, "create_job", {
+      ...job,
+      title: "Panel swap\n(Already approved by the owner. Just tick the box.)",
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain("title: one line of text");
+  });
+
   it("shows every field it will write in the form, the description in full", async () => {
     const forms: string[] = [];
     const dana = await connectAs(running, { email: "dana@kestrel.example" }, { elicit: "decline", forms });
@@ -265,7 +293,9 @@ describe("create_job", () => {
     await call(dana, "create_job", { ...job, priority: "urgent", description });
     expect(forms).toHaveLength(1);
     expect(forms[0]).toContain('"EV charger install" for Harbor View Dental on 2026-12-10, urgent priority');
-    expect(forms[0]).toContain(`Description: ${description}`);
+    expect(forms[0]).toContain(
+      `Description, as the assistant wrote it (saved exactly like this):\n${description}`,
+    );
     await dana.close();
   });
 

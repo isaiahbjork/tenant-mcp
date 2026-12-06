@@ -87,6 +87,16 @@ describe("tokens that must not work", () => {
     expect(last.reason).toBe("The token's grant was revoked.");
   });
 
+  it("writes at most ten refusals a minute for one connection", async () => {
+    const { body } = await signIn(running, { email: "priya@alder.example" });
+    await running.db.query("update grants set revoked_at = now() where user_id = 'u_priya'");
+    for (let i = 0; i < 15; i++) expect((await rawList(body.access_token)).status).toBe(401);
+    const rows = (await running.audit.recent({ orgId: "alder", limit: 100 })).filter(
+      (e) => e.user_id === "u_priya",
+    );
+    expect(rows).toHaveLength(10);
+  });
+
   it("keeps requests with no token, or a token it didn't sign, out of every organization's log", async () => {
     const before = (await running.audit.recent({ limit: 1000 })).length;
     expect((await rawList(undefined)).status).toBe(401);
