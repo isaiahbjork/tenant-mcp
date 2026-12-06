@@ -64,7 +64,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
         "Find jobs (work orders) in the connected organization. Filter by words in the job number, title, " +
         'customer name or address; by status; by scheduled date range; by assignee ("me", "unassigned", ' +
         "or part of a name); and by priority. Returns up to `limit` jobs in schedule order and the total " +
-        "that matched. Technicians only ever see jobs assigned to them.",
+        "that matched. Only the connected organization's jobs are searched; another company on Work Orders isn't " +
+        "a customer here, and no results for its name says nothing about its schedule. Technicians only ever " +
+        "see jobs assigned to them.",
       inputSchema: z
         .object({
           query: z

@@ -99,6 +99,7 @@ function instructionsFor(auth: AuthInfo | undefined, today: string): string {
   return [
     `Connected to ${actor.orgName} as ${actor.userName}, whose role there is ${actor.role}.`,
     `This connection can only reach ${actor.orgName}; other organizations on Work Orders are not visible through it.`,
+    "If the person asks about another organization (another company they work for, say), tell them this connection can't see it and that they can connect to it separately. Don't search for that organization's name as if it were a customer: finding nothing would wrongly suggest it has no work.",
     `Granted: ${allowed || "nothing"}.`,
     enabled
       ? ""
