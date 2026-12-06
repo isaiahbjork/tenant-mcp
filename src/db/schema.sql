@@ -155,7 +155,7 @@ create table refresh_tokens (
   used_at timestamptz                          -- rotated; presenting it again revokes the grant
 );
 
--- Every tool call, allowed or not.
+-- Every tool call, allowed or not, and every request refused for a token whose person is known.
 create table audit_events (
   id bigint generated always as identity primary key,
   at timestamptz not null default now(),
@@ -172,3 +172,10 @@ create table audit_events (
   ms integer not null
 );
 create index audit_org_at on audit_events (org_id, at);
+
+-- A created job's audit row is written in the job's own transaction, as tenant_app: append-only, and only
+-- for the organization the transaction is set to. It can't read or change the log.
+grant insert on audit_events to tenant_app;
+alter table audit_events enable row level security;
+create policy tenant_append on audit_events for insert to tenant_app
+  with check (org_id = current_setting('app.org_id', true));

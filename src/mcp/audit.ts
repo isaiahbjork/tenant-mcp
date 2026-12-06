@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { all, type Db } from "../db/index.ts";
+import { all, type Db, type Queryable } from "../db/index.ts";
 
 export type Outcome =
   | "ok"
@@ -39,9 +39,11 @@ export interface AuditRow {
 
 /**
  * Every tool call lands here, allowed or refused: who, which organization, through which client, the
- * tool and its arguments, what happened, how many rows went back and how long it took. Written as the
- * service, outside the tenant's transaction, so a failed call is still recorded. Optionally mirrored to
- * a JSONL file (the recorded session uses that).
+ * tool and its arguments, what happened, how many rows went back and how long it took. Requests the
+ * token check refuses are recorded too when the token names a person (a revoked grant, a removed member,
+ * a missing scope). Written as the service, outside the tenant's transaction, so a failed call is still
+ * recorded; a created job's row is the exception, written in the job's own transaction (`q`). Optionally
+ * mirrored to a JSONL file (the recorded session uses that).
  */
 export class AuditLog {
   private readonly db: Db;
@@ -52,8 +54,8 @@ export class AuditLog {
     this.file = file;
   }
 
-  async record(e: AuditEvent): Promise<void> {
-    await this.db.query(
+  async record(e: AuditEvent, q: Queryable = this.db): Promise<void> {
+    await q.query(
       `insert into audit_events (org_id, user_id, client_id, grant_id, tool, args, outcome, reason, rows_returned, ms)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [

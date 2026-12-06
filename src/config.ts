@@ -18,6 +18,7 @@ const Env = z.object({
   TENANT_MCP_ACCESS_TOKEN_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
   TENANT_MCP_REFRESH_TOKEN_DAYS: z.coerce.number().int().min(1).max(90).default(30),
   TENANT_MCP_CLIENTS: z.string().optional(),
+  TENANT_MCP_LOG: z.string().optional(),
 });
 
 export interface Config {
@@ -42,6 +43,8 @@ export interface Config {
   sampleHints: boolean;
   /** A JSON file of pre-registered clients, loaded at startup. */
   clientsFile: string | undefined;
+  /** One stderr line per MCP request: who, method, protocol revision, client capabilities. */
+  logRequests: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -65,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowLoopbackClientMetadata: false,
     sampleHints: true,
     clientsFile: e.TENANT_MCP_CLIENTS || undefined,
+    logRequests: Boolean(e.TENANT_MCP_LOG) && e.TENANT_MCP_LOG !== "0",
   };
 }
 

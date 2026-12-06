@@ -206,7 +206,14 @@ export interface Connected {
 export async function connectAs(
   running: Running,
   choice: Choice,
-  opts: { elicit?: "accept" | "decline" | "cancel" | "untick"; era?: "modern" | "legacy" } = {},
+  opts: {
+    elicit?: "accept" | "decline" | "cancel" | "untick";
+    era?: "modern" | "legacy";
+    /** Collects each confirmation form's message, as the person would read it. */
+    forms?: string[];
+    /** Hand input_required results back to the test instead of answering them. */
+    manual?: boolean;
+  } = {},
 ): Promise<Connected> {
   const url = new URL(running.config.resource);
   const provider = new MemoryProvider();
@@ -217,16 +224,18 @@ export async function connectAs(
       {
         capabilities: opts.elicit ? { elicitation: { form: {} } } : {},
         versionNegotiation: { mode: opts.era === "legacy" ? "legacy" : { pin: "2026-07-28" } },
+        ...(opts.manual ? { inputRequired: { autoFulfill: false } } : {}),
       },
     );
     if (opts.elicit) {
-      client.setRequestHandler("elicitation/create", async () =>
-        opts.elicit === "untick"
+      client.setRequestHandler("elicitation/create", async (req) => {
+        opts.forms?.push(String((req.params as { message?: unknown }).message));
+        return opts.elicit === "untick"
           ? { action: "accept", content: { confirm: false } }
           : opts.elicit === "accept"
             ? { action: "accept", content: { confirm: true } }
-            : { action: opts.elicit! },
-      );
+            : { action: opts.elicit! };
+      });
     }
     return client;
   };

@@ -1,10 +1,11 @@
 import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import {
+  bearerAuthChallengeResponse,
   createMcpHandler,
   getOAuthProtectedResourceMetadataUrl,
   McpServer,
   oauthMetadataResponse,
-  requireBearerAuth,
+  verifyBearerToken,
   type AuthInfo,
   type OAuthTokenVerifier,
 } from "@modelcontextprotocol/server";
@@ -16,8 +17,8 @@ import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import type { AuditLog } from "./audit.ts";
 import type { RateLimiter } from "./limits.ts";
-import { registerTools } from "./tools.ts";
-import { callerOf } from "./verify.ts";
+import { Confirmations, registerTools } from "./tools.ts";
+import { callerOf, RefusedCaller } from "./verify.ts";
 
 export interface McpDeps {
   db: Db;
@@ -50,28 +51,71 @@ export function createMcpApp(deps: McpDeps): Hono {
   };
   app.use("/.well-known/*", async (c, next) => oauthMetadataResponse(c.req.raw, metadata) ?? next());
 
-  const gate = requireBearerAuth({
+  const bearer = {
     verifier: deps.verifier,
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource),
     expectedResource: resource,
-  });
+  };
 
+  // The 401 challenge for every refused token. When the token was ours and names a person whose grant
+  // was revoked or who left the organization, the attempt goes in that organization's audit log too.
+  const gate = async (c: Context): Promise<AuthInfo | Response> => {
+    const [header] = (c.req.header("authorization") ?? "").split(",");
+    try {
+      return await verifyBearerToken(header || undefined, bearer);
+    } catch (e) {
+      if (e instanceof RefusedCaller) {
+        const { tool, args } = describeRequest(c.get("parsedBody"));
+        await deps.audit.record({
+          ...e.caller,
+          tool,
+          args,
+          outcome: "denied",
+          reason: e.message,
+          rows: 0,
+          ms: 0,
+        });
+      }
+      return bearerAuthChallengeResponse(e, bearer);
+    }
+  };
+
+  const confirmations = new Confirmations();
   const handler = createMcpHandler(({ era, authInfo }) => {
     const server = new McpServer(
       { name: "work-orders", title: "Work Orders", version: "0.1.0" },
-      { instructions: instructionsFor(authInfo, deps.today()) },
+      {
+        instructions: instructionsFor(authInfo, deps.today()),
+        requestState: { verify: confirmations.verify },
+      },
     );
-    registerTools(server, { db: deps.db, audit: deps.audit, limits: deps.limits, today: deps.today, era });
+    registerTools(server, {
+      db: deps.db,
+      audit: deps.audit,
+      limits: deps.limits,
+      today: deps.today,
+      era,
+      confirmations,
+    });
     return server;
   });
 
   app.all(resource.pathname, async (c: Context) => {
-    const auth = await gate(c.req.raw);
-    if (process.env.TENANT_MCP_LOG) logRequest(c, auth);
+    const auth = await gate(c);
+    if (config.logRequests) logRequest(c, auth);
     if (auth instanceof Response) return auth;
     return handler.fetch(c.req.raw, { authInfo: auth, parsedBody: c.get("parsedBody") });
   });
   return app;
+}
+
+/** The tool a refused request was for (or its JSON-RPC method), for the audit log. */
+function describeRequest(body: unknown): { tool: string; args: unknown } {
+  const msg = body as { method?: unknown; params?: { name?: unknown; arguments?: unknown } } | undefined;
+  if (msg?.method === "tools/call" && typeof msg.params?.name === "string") {
+    return { tool: msg.params.name, args: msg.params.arguments ?? {} };
+  }
+  return { tool: typeof msg?.method === "string" ? msg.method : "(no method)", args: {} };
 }
 
 /** One line per MCP request on stderr (TENANT_MCP_LOG=1): who, which method, which protocol revision. */

@@ -414,8 +414,16 @@ export async function planJob(db: Db, actor: Actor, input: CreateInput, today: s
   });
 }
 
-/** Writes a planned job. Called only after the person confirmed it. */
-export async function insertJob(db: Db, actor: Actor, plan: JobPlan): Promise<JobRow> {
+/**
+ * Writes a planned job. Called only after the person confirmed it. `alsoInTransaction` runs before the
+ * commit (the audit row), so the job and its record are written together or not at all.
+ */
+export async function insertJob(
+  db: Db,
+  actor: Actor,
+  plan: JobPlan,
+  alsoInTransaction: (tx: Tx) => Promise<void>,
+): Promise<JobRow> {
   if (!canCreateJobs(actor)) throw new Refusal("denied", "This connection can't create jobs.");
   return withTenant(db, actor.orgId, async (tx) => {
     const next = await one<{ number: string }>(
@@ -440,6 +448,7 @@ export async function insertJob(db: Db, actor: Actor, plan: JobPlan): Promise<Jo
         actor.userId,
       ],
     );
+    await alsoInTransaction(tx);
     return {
       number: next!.number,
       title: plan.title,
@@ -497,6 +506,12 @@ export function isoDate(value: string, field: string): string {
     throw new Refusal("invalid", `${field} must be a date written YYYY-MM-DD, not "${value}".`);
   }
   return value;
+}
+
+export function addDays(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
 
 function addYears(iso: string, years: number): string {

@@ -73,6 +73,22 @@ describe("row-level security as one organization", () => {
     expect(rows).toEqual([]);
   });
 
+  it("can append its own audit rows, and can't read the log or write another organization's", async () => {
+    const row = (org: string) =>
+      `insert into audit_events (org_id, user_id, tool, args, outcome, rows_returned, ms)
+       values ('${org}', 'u_dana', 'create_job', '{}', 'ok', 1, 0)`;
+    await withTenant(db, "kestrel", (tx) => tx.query(row("kestrel")));
+    await expect(withTenant(db, "kestrel", (tx) => tx.query(row("alder")))).rejects.toThrow(
+      /row-level security/,
+    );
+    await expect(withTenant(db, "kestrel", (tx) => tx.query("select * from audit_events"))).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(withTenant(db, "kestrel", (tx) => tx.query("delete from audit_events"))).rejects.toThrow(
+      /permission denied/,
+    );
+  });
+
   it("can't update or delete anything", async () => {
     await expect(withTenant(db, "alder", (tx) => tx.query("update jobs set title = 'x'"))).rejects.toThrow(
       /permission denied/,

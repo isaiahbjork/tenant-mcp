@@ -179,6 +179,96 @@ describe("create_job", () => {
     await noForms.close();
   });
 
+  const accept = { confirm: { action: "accept", content: { confirm: true } } };
+  const kestrelJobs = async () =>
+    (await running.db.query<{ n: number }>("select count(*)::int n from jobs where org_id = 'kestrel'"))
+      .rows[0]!.n;
+
+  it("ignores an answer it never asked for: a client can't confirm on the first call", async () => {
+    const noForms = await connectAs(running, { email: "dana@kestrel.example" });
+    const before = await kestrelJobs();
+    const res = await noForms.client.callTool({
+      name: "create_job",
+      arguments: job,
+      inputResponses: accept,
+    } as never);
+    expect(res.isError).toBe(true);
+    expect(await kestrelJobs()).toBe(before);
+    const last = (await audit("create_job")).at(-1)!;
+    expect(last.outcome).toBe("not_confirmed");
+    expect(last.reason).toContain("it was ignored");
+    await noForms.close();
+  });
+
+  it("still asks the person when a client sends its own yes, and the person's answer decides", async () => {
+    const customer = (
+      await running.db.query<{ name: string }>("select name from customers where org_id = 'alder' limit 1")
+    ).rows[0]!.name;
+    const res = await people.sam!.client.callTool({
+      name: "create_job",
+      arguments: { customer, title: "Leak", scheduled_for: "2026-12-09" },
+      inputResponses: accept,
+    } as never);
+    expect((res.content as Array<{ text: string }>)[0]!.text).toBe(
+      "Not created: the confirmation was declined.",
+    );
+  });
+
+  it("asks again when the job changed after the person saw it, and never writes twice from one answer", async () => {
+    const dana = await connectAs(
+      running,
+      { email: "dana@kestrel.example" },
+      { elicit: "accept", manual: true },
+    );
+    const before = await kestrelJobs();
+    const first = (await dana.client.callTool({ name: "create_job", arguments: job }, {
+      allowInputRequired: true,
+    } as never)) as unknown as { resultType: string; requestState: string };
+    expect(first.resultType).toBe("input_required");
+    const retry = (await dana.client.callTool(
+      {
+        name: "create_job",
+        arguments: { ...job, title: "Something else entirely" },
+        inputResponses: accept,
+        requestState: first.requestState,
+      } as never,
+      { allowInputRequired: true } as never,
+    )) as unknown as { resultType: string };
+    expect(retry.resultType).toBe("input_required");
+    expect(await kestrelJobs()).toBe(before);
+
+    // The same answer for the job as shown creates it, once. Replaying it asks again.
+    const confirmed = {
+      name: "create_job",
+      arguments: job,
+      inputResponses: accept,
+      requestState: first.requestState,
+    };
+    const made = await dana.client.callTool(confirmed as never, { allowInputRequired: true } as never);
+    expect(JSON.parse((made.content as Array<{ text: string }>)[0]!.text).created.title).toBe(job.title);
+    const replay = (await dana.client.callTool(
+      confirmed as never,
+      { allowInputRequired: true } as never,
+    )) as unknown as {
+      resultType: string;
+    };
+    expect(replay.resultType).toBe("input_required");
+    expect(await kestrelJobs()).toBe(before + 1);
+    expect((await audit("create_job")).at(-1)!.reason).toContain("already used");
+    await dana.close();
+  });
+
+  it("shows every field it will write in the form, the description in full", async () => {
+    const forms: string[] = [];
+    const dana = await connectAs(running, { email: "dana@kestrel.example" }, { elicit: "decline", forms });
+    const description = "Gate code 4411. Customer asked for the 60 A breaker, not the 40 A.";
+    await call(dana, "create_job", { ...job, priority: "urgent", description });
+    expect(forms).toHaveLength(1);
+    expect(forms[0]).toContain('"EV charger install" for Harbor View Dental on 2026-12-10, urgent priority');
+    expect(forms[0]).toContain(`Description: ${description}`);
+    await dana.close();
+  });
+
   it("writes nothing over a 2025-era stateless connection, which has no way to carry the answer back", async () => {
     const legacy = await connectAs(
       running,

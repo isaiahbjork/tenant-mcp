@@ -32,6 +32,19 @@ export interface Caller {
   tokenScopes: string[];
 }
 
+/**
+ * A token that verified but whose person can't use it any more: the grant was revoked, or they left the
+ * organization. It answers 401 like any bad token, and carries who it was for the audit log.
+ */
+export class RefusedCaller extends OAuthError {
+  readonly caller: { orgId: string; userId: string; clientId: string; grantId: string };
+
+  constructor(message: string, caller: RefusedCaller["caller"]) {
+    super(OAuthErrorCode.InvalidToken, message);
+    this.caller = caller;
+  }
+}
+
 export function callerOf(auth: AuthInfo | undefined): Caller {
   const caller = auth?.extra?.caller as Caller | undefined;
   if (!caller) throw new Error("tool called without a verified caller");
@@ -86,12 +99,10 @@ export function tokenVerifier(db: Db, config: Config, keys?: JWTVerifyGetKey): O
       if (!row || row.grant_user !== c.sub || row.grant_org !== c.org) {
         throw new OAuthError(OAuthErrorCode.InvalidToken, "The token doesn't match a grant.");
       }
-      if (row.revoked) throw new OAuthError(OAuthErrorCode.InvalidToken, "The token's grant was revoked.");
+      const who = { orgId: c.org, userId: c.sub, clientId: c.client_id, grantId: c.gid };
+      if (row.revoked) throw new RefusedCaller("The token's grant was revoked.", who);
       if (!row.role || !isRole(row.role)) {
-        throw new OAuthError(
-          OAuthErrorCode.InvalidToken,
-          "The user is no longer a member of this organization.",
-        );
+        throw new RefusedCaller("The user is no longer a member of this organization.", who);
       }
 
       const tokenScopes = c.scope.split(" ").filter(Boolean);

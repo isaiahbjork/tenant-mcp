@@ -81,6 +81,17 @@ describe("tokens that must not work", () => {
     const res = await rawList(body.access_token);
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toContain("revoked");
+    // The token named a person, so the refused attempt is on Alder's record.
+    const last = (await running.audit.recent({ orgId: "alder" })).at(-1)!;
+    expect(last).toMatchObject({ user_id: "u_maya", tool: "tools/list", outcome: "denied" });
+    expect(last.reason).toBe("The token's grant was revoked.");
+  });
+
+  it("keeps requests with no token, or a token it didn't sign, out of every organization's log", async () => {
+    const before = (await running.audit.recent({ limit: 1000 })).length;
+    expect((await rawList(undefined)).status).toBe(401);
+    expect((await rawList("not-a-token")).status).toBe(401);
+    expect((await running.audit.recent({ limit: 1000 })).length).toBe(before);
   });
 
   it("refuses a token after the person leaves the organization", async () => {
@@ -91,6 +102,11 @@ describe("tokens that must not work", () => {
     expect((await rawList(body.access_token)).status).toBe(200);
     await running.db.query("delete from memberships where user_id = 'u_chris' and org_id = 'kestrel'");
     expect((await rawList(body.access_token)).status).toBe(401);
+    expect((await running.audit.recent({ orgId: "kestrel" })).at(-1)).toMatchObject({
+      user_id: "u_chris",
+      outcome: "denied",
+      reason: "The user is no longer a member of this organization.",
+    });
   });
 });
 
@@ -131,8 +147,15 @@ describe("scope step-up", () => {
     const started = sam.provider.lastUrl as URL | undefined;
     const scope = started?.searchParams.get("scope") ?? "";
     expect(scope.split(" ")).toContain("jobs:write");
-    const audit = await running.audit.recent({ orgId: "kestrel" });
-    expect(audit.some((e) => e.tool === "create_job")).toBe(false);
+    // Recorded as a refusal; nothing ran.
+    const last = (await running.audit.recent({ orgId: "kestrel" })).at(-1)!;
+    expect(last).toMatchObject({
+      user_id: "u_dana",
+      tool: "create_job",
+      outcome: "denied",
+      rows_returned: 0,
+    });
+    expect(last.reason).toContain("403 insufficient_scope");
     await sam.close();
   });
 });

@@ -1,4 +1,5 @@
 import { hashPassword } from "../auth/passwords.ts";
+import { addDays } from "../app/jobs.ts";
 import type { Role } from "../app/policy.ts";
 import type { Db } from "./index.ts";
 
@@ -188,12 +189,6 @@ function rng(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-export function addDays(iso: string, days: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
 }
 
 function minDate(a: string, b: string): string {
