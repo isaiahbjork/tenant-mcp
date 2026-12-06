@@ -289,7 +289,7 @@ ${audit
   )
   .join("\n")}
 </tbody></table></div>
-<p class="note">What Claude Code declared on every request (from the server's <a href="${REPO}/blob/main/docs/recording/requests.log">request log</a>): protocol <code>${esc(proto)}</code>, client capabilities <code>${esc(caps)}</code>.</p>
+<p class="note">What Claude Code declared on every request (from the server's <a href="${REPO}/blob/main/docs/recording/requests.txt">request log</a>): protocol <code>${esc(proto)}</code>, client capabilities <code>${esc(caps)}</code>.</p>
 </main>
 <footer>Organizations, people, customers and jobs are generated sample data. Claude's replies are shown as it wrote them.</footer>
 </body></html>
@@ -356,7 +356,7 @@ const audit = readFileSync(join(ROOT, "docs/recording/audit.jsonl"), "utf8")
   .split("\n")
   .filter(Boolean)
   .map((l) => JSON.parse(l) as AuditLine);
-const requests = readFileSync(join(ROOT, "docs/recording/requests.log"), "utf8").split("\n").filter(Boolean);
+const requests = readFileSync(join(ROOT, "docs/recording/requests.txt"), "utf8").split("\n").filter(Boolean);
 writeFileSync(join(OUT, "index.html"), sessionPage(turns, audit, requests));
 writeFileSync(join(OUT, "evals.html"), evalsPage());
 for (const f of readdirSync(join(ROOT, "docs/consent")))
