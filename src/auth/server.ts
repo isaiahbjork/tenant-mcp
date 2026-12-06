@@ -8,7 +8,7 @@ import { checkPassword } from "./passwords.ts";
 import { ClientError, redirectAllowed, registerClient, resolveClient, type Client } from "./clients.ts";
 import { chooseOrgPage, consentPage, errorPage, loginPage, type OrgChoice } from "./pages.ts";
 import { mountSettings } from "./settings.ts";
-import { pkceMatches, secret, sha256, signAccessToken, type SigningKey } from "./tokens.ts";
+import { pkceMatches, sameSecret, secret, sha256, signAccessToken, type SigningKey } from "./tokens.ts";
 
 /**
  * A small OAuth 2.1 authorization server: the part the MCP SDK leaves to you. It signs people in with
@@ -21,6 +21,17 @@ import { pkceMatches, secret, sha256, signAccessToken, type SigningKey } from ".
  */
 
 const SESSION_COOKIE = "wo_session";
+
+/** The pages' Content-Security-Policy: no scripts, inline styles only, forms post here (and to `redirect`). */
+function pageCsp(redirect?: string): string {
+  return [
+    "default-src 'none'",
+    "style-src 'unsafe-inline'",
+    `form-action 'self'${redirect ? ` ${redirect}` : ""}`,
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+  ].join("; ");
+}
 
 export function authMetadata(config: Config): OAuthMetadata {
   const i = config.issuer;
@@ -60,14 +71,25 @@ export function createAuthServer(db: Db, config: Config, key: SigningKey): Hono 
   const clientOpts = { allowLoopbackMetadata: config.allowLoopbackClientMetadata };
   const origin = new URL(config.issuer).origin;
 
-  // Forms post only from this origin. Browsers send Origin on POST; a mismatch is a cross-site request.
+  // Forms post only from this origin. Browsers send Origin on every POST (Sec-Fetch-Site too); a POST
+  // with another origin is cross-site, and one with neither didn't come from a page here.
   app.use("*", async (c, next) => {
     if (c.req.method === "POST" && !["/token", "/register", "/revoke"].includes(c.req.path)) {
       const from = c.req.header("origin");
-      if (from && from !== origin)
-        return c.html(errorPage("Request refused", "That form came from another site."), 403);
+      const sameOrigin = from ? from === origin : c.req.header("sec-fetch-site") === "same-origin";
+      if (!sameOrigin) return c.html(errorPage("Request refused", "That form came from another site."), 403);
     }
     await next();
+    // Pages can't be framed (clickjacking the Allow button), cached (they carry CSRF tokens) or sniffed,
+    // and their forms post only here. The consent pages also allow the client's redirect, which a
+    // browser checks form-action against after the post.
+    if (c.res.headers.get("content-type")?.startsWith("text/html")) {
+      if (!c.res.headers.has("content-security-policy"))
+        c.res.headers.set("content-security-policy", pageCsp());
+      c.res.headers.set("x-frame-options", "DENY");
+      c.res.headers.set("x-content-type-options", "nosniff");
+      c.res.headers.set("cache-control", "no-store");
+    }
   });
 
   app.get("/.well-known/oauth-authorization-server", (c) => {
@@ -134,6 +156,7 @@ export function createAuthServer(db: Db, config: Config, key: SigningKey): Hono 
     const wanted = c.req.query("org");
     const org = orgs.find((o) => o.id === wanted) ?? (orgs.length === 1 ? orgs[0] : undefined);
     const { org: _o, choose: _c, ...carry } = req.params;
+    c.header("content-security-policy", pageCsp(new URL(req.redirectUri).origin));
     if (!org || c.req.query("choose")) {
       return c.html(chooseOrgPage({ params: carry, clientName: req.client.name, userName: user.name, orgs }));
     }
@@ -221,7 +244,7 @@ export function createAuthServer(db: Db, config: Config, key: SigningKey): Hono 
     const req = checked.ok;
 
     const session = await readSession(c);
-    if (!session || !csrf || csrf !== session.csrf) {
+    if (!session || !csrf || !sameSecret(csrf, session.csrf)) {
       return c.html(errorPage("Session expired", "Start the connection again from the app."), 403);
     }
     if (decision !== "allow")
@@ -283,20 +306,25 @@ export function createAuthServer(db: Db, config: Config, key: SigningKey): Hono 
         redirect_uri: string;
         code_challenge: string;
         expired: boolean;
-        used_at: string | null;
       }>(
         db,
-        `select grant_id, redirect_uri, code_challenge, expires_at < now() as expired, used_at
+        `select grant_id, redirect_uri, code_challenge, expires_at < now() as expired
          from auth_codes where code_hash = $1`,
         [sha256(form.code ?? "")],
       );
       if (!code) return fail("invalid_grant", "Unknown authorization code.");
-      if (code.used_at) {
-        // A code used twice means it leaked: revoke everything issued from it (RFC 6749 section 4.1.2).
+      // Marked used in one statement that only succeeds once, so two requests racing with the same code
+      // can't both get past here. A code used twice means it leaked: revoke everything issued from it
+      // (RFC 6749 section 4.1.2).
+      const claimed = await one(
+        db,
+        "update auth_codes set used_at = now() where code_hash = $1 and used_at is null returning 1",
+        [sha256(form.code ?? "")],
+      );
+      if (!claimed) {
         await revokeGrant(code.grant_id, "authorization code reused");
         return fail("invalid_grant", "This authorization code was already used.");
       }
-      await db.query("update auth_codes set used_at = now() where code_hash = $1", [sha256(form.code ?? "")]);
       if (code.expired) return fail("invalid_grant", "The authorization code expired.");
       const grant = await liveGrant(code.grant_id);
       if (!grant) return fail("invalid_grant", "The grant behind this code was revoked.");
@@ -349,7 +377,17 @@ export function createAuthServer(db: Db, config: Config, key: SigningKey): Hono 
         }
         scopes = asked as Scope[];
       }
-      await db.query("update refresh_tokens set used_at = now() where token_hash = $1", [hash]);
+      // Rotation, claimed in one statement: of two requests racing with the same token, one wins and the
+      // other is treated as the reuse it is.
+      const claimed = await one(
+        db,
+        "update refresh_tokens set used_at = now() where token_hash = $1 and used_at is null returning 1",
+        [hash],
+      );
+      if (!claimed) {
+        await revokeGrant(row.grant_id, "refresh token reused");
+        return fail("invalid_grant", "This refresh token was already used; the grant is now revoked.");
+      }
       return c.json(await issueTokens(grant, scopes));
     }
 

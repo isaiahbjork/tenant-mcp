@@ -142,10 +142,53 @@ describe("consent", () => {
     const noCsrf = await fetch(`${running.config.issuer}/authorize`, {
       method: "POST",
       redirect: "manual",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
+      headers: { "content-type": "application/x-www-form-urlencoded", origin: running.config.issuer },
       body: form,
     });
     expect(noCsrf.status).toBe(403);
+    expect(text(await noCsrf.text())).toContain("Session expired");
+  });
+
+  it("refuses a form post that carries neither Origin nor Sec-Fetch-Site: same-origin", async () => {
+    const login = (headers: Record<string, string>) =>
+      fetch(`${running.config.issuer}/login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+        body: new URLSearchParams({
+          return_to: "/settings",
+          email: "maya@alder.example",
+          password: "sample-password",
+        }),
+      });
+    expect((await login({})).status).toBe(403);
+    expect((await login({ "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await login({ "sec-fetch-site": "same-origin" })).status).toBe(303);
+  });
+
+  it("serves its pages unframeable, uncached, and with forms that post only here or to the client", async () => {
+    const signedIn = await fetch(`${running.config.issuer}/login`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin: running.config.issuer },
+      body: new URLSearchParams({
+        return_to: "/settings",
+        email: "maya@alder.example",
+        password: "sample-password",
+      }),
+    });
+    const cookie = signedIn.headers.getSetCookie()[0]!.split(";")[0]!;
+    const consent = await fetch(authorizeUrl(running, await register(running), pkce().challenge), {
+      headers: { cookie },
+    });
+    expect(text(await consent.text())).toContain("wants to use your Work Orders account");
+    const csp = consent.headers.get("content-security-policy")!;
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain(`form-action 'self' ${new URL(REDIRECT).origin}`);
+    expect(consent.headers.get("x-frame-options")).toBe("DENY");
+    expect(consent.headers.get("cache-control")).toBe("no-store");
+    const settings = await fetch(`${running.config.issuer}/settings`, { headers: { cookie } });
+    expect(settings.headers.get("content-security-policy")).toContain("form-action 'self';");
   });
 });
 
@@ -323,7 +366,10 @@ describe("pre-registered clients", () => {
       email: "maya@alder.example",
     });
     expect(back.searchParams.get("code")).toBeTruthy();
-    expect(text(browser.pages.at(-1)!)).toContain("Desk app wants to use your Work Orders account");
+    const consent = text(browser.pages.at(-1)!);
+    expect(consent).toContain("Desk app wants to use your Work Orders account");
+    expect(consent).toContain("registered by Work Orders' administrators");
+    expect(consent).not.toContain("registered itself");
     await expect(
       loadPreregistered(
         running.db,

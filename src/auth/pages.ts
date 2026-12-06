@@ -137,7 +137,11 @@ export function chooseOrgPage(opts: {
 export function consentPage(opts: {
   params: Record<string, string>;
   csrf: string;
-  client: { name: string; verifiedHost: string | undefined; source: string };
+  client: {
+    name: string;
+    verifiedHost: string | undefined;
+    source: "preregistered" | "metadata_document" | "dcr";
+  };
   user: { name: string; email: string };
   org: { name: string; role: Role };
   otherOrgs: number;
@@ -154,9 +158,14 @@ export function consentPage(opts: {
 <label for="s-${esc(s)}">${esc(SCOPE_TEXT[s])}<br><code>${esc(s)}</code>${ok ? "" : ` <span class="small">· a ${esc(opts.org.role)} can't grant this</span>`}</label></li>`;
     })
     .join("");
-  const vouched = opts.client.verifiedHost
-    ? `<p class="small muted">Client details published at <strong>${esc(opts.client.verifiedHost)}</strong>.</p>`
-    : `<div class="warn">This app registered itself. Its name isn't verified, so connect it only if you started this.</div>`;
+  // Where the client's name comes from: its own published document, this app's operators, or the client
+  // itself (DCR), which nobody vouches for.
+  const vouched =
+    opts.client.source === "metadata_document"
+      ? `<p class="small muted">Client details published at <strong>${esc(opts.client.verifiedHost)}</strong>.</p>`
+      : opts.client.source === "preregistered"
+        ? `<p class="small muted">A client registered by Work Orders' administrators.</p>`
+        : `<div class="warn">This app registered itself. Its name isn't verified, so connect it only if you started this.</div>`;
   const change = opts.otherOrgs
     ? ` · <a href="/authorize?${new URLSearchParams(opts.params)}&amp;choose=1">change</a>`
     : "";

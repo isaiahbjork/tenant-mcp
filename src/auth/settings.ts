@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import { all, one, type Db } from "../db/index.ts";
 import { esc, layout } from "./pages.ts";
+import { sameSecret } from "./tokens.ts";
 
 /**
  * The app's own "AI access" settings, where the controls a person needs live: the owner's off switch
@@ -100,7 +101,7 @@ through MCP act as you, in one organization, with the scopes you allowed.</p></d
   app.post("/settings/ai-access", async (c) => {
     const session = await deps.readSession(c);
     const form = await c.req.parseBody();
-    if (!session || form.csrf !== session.csrf) return c.text("Session expired", 403);
+    if (!session || !sameSecret(String(form.csrf ?? ""), session.csrf)) return c.text("Session expired", 403);
     const owns = await one(
       db,
       "select 1 from memberships where org_id = $1 and user_id = $2 and role = 'owner'",
@@ -117,7 +118,7 @@ through MCP act as you, in one organization, with the scopes you allowed.</p></d
   app.post("/settings/revoke", async (c) => {
     const session = await deps.readSession(c);
     const form = await c.req.parseBody();
-    if (!session || form.csrf !== session.csrf) return c.text("Session expired", 403);
+    if (!session || !sameSecret(String(form.csrf ?? ""), session.csrf)) return c.text("Session expired", 403);
     await db.query(
       `update grants g set revoked_at = now(), revoked_reason = 'revoked in settings'
        where g.id = $1 and g.revoked_at is null and (g.user_id = $2 or exists (
