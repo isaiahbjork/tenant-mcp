@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -258,4 +259,74 @@ export async function call(
   };
   const body = res.content.map((p) => p.text ?? "").join("");
   return res.isError ? { ok: false, error: body } : { ok: true, data: JSON.parse(body) };
+}
+
+/** PKCE pair, per RFC 7636. */
+export function pkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString("base64url");
+  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
+}
+
+export const REDIRECT = "http://127.0.0.1:9/callback";
+
+/** Registers a public client by DCR and returns its client_id. */
+export async function register(running: Running, redirect = REDIRECT): Promise<string> {
+  const res = await fetch(`${running.config.issuer}/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: "Manual client", redirect_uris: [redirect] }),
+  });
+  if (res.status !== 201) throw new Error(`register: ${res.status} ${await res.text()}`);
+  return ((await res.json()) as { client_id: string }).client_id;
+}
+
+export function authorizeUrl(
+  running: Running,
+  clientId: string,
+  challenge: string,
+  extra: Record<string, string | undefined> = {},
+): URL {
+  const url = new URL(`${running.config.issuer}/authorize`);
+  const params: Record<string, string | undefined> = {
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: REDIRECT,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    state: "st",
+    resource: running.config.resource,
+    scope: "jobs:read jobs:write invoices:read",
+    ...extra,
+  };
+  for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, v);
+  return url;
+}
+
+export async function token(
+  running: Running,
+  form: Record<string, string>,
+): Promise<{ status: number; body: any }> {
+  const res = await fetch(`${running.config.issuer}/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+/** The whole code flow by hand: register, consent in the browser, exchange the code. */
+export async function signIn(running: Running, choice: Choice) {
+  const clientId = await register(running);
+  const { verifier, challenge } = pkce();
+  const back = await new Browser().consent(authorizeUrl(running, clientId, challenge), choice);
+  const code = back.searchParams.get("code")!;
+  const res = await token(running, {
+    grant_type: "authorization_code",
+    client_id: clientId,
+    code,
+    code_verifier: verifier,
+    redirect_uri: REDIRECT,
+    resource: running.config.resource,
+  });
+  return { clientId, verifier, code, back, ...res };
 }

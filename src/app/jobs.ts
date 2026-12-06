@@ -1,5 +1,6 @@
 import { all, one, withTenant, type Db, type Tx } from "../db/index.ts";
 import {
+  ROLE_SCOPES,
   canCreateJobs,
   seesCustomerEmail,
   seesInternalNotes,
@@ -370,9 +371,9 @@ export async function planJob(db: Db, actor: Actor, input: CreateInput, today: s
   if (!canCreateJobs(actor)) {
     throw new Refusal(
       "denied",
-      actor.scopes.includes("jobs:write")
-        ? `A ${actor.role} at ${actor.orgName} can't create jobs; owners and dispatchers can.`
-        : "Creating jobs needs the jobs:write scope, which this connection wasn't granted.",
+      ROLE_SCOPES[actor.role].includes("jobs:write")
+        ? "Creating jobs needs the jobs:write scope, which this connection wasn't granted."
+        : `A ${actor.role} at ${actor.orgName} can't create jobs; owners and dispatchers can.`,
     );
   }
   const date = isoDate(input.scheduled_for, "scheduled_for");
