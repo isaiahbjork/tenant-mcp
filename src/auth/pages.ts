@@ -28,6 +28,7 @@ main{max-width:440px;margin:48px auto;padding:0 16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
 h1{font-size:20px;line-height:1.3;margin:0 0 6px;letter-spacing:-.01em}
 p{margin:0 0 14px}
+a{color:var(--accent)}
 .muted{color:var(--muted)}
 .small{font-size:13px}
 label.field{display:block;font-weight:600;font-size:13px;margin:14px 0 6px}
@@ -57,7 +58,7 @@ const LOGO = `<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"
 
 export function layout(title: string, body: string, footer = "", wide = false): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · Work Orders</title><meta name="referrer" content="no-referrer"><style>${STYLE}${wide ? WIDE : ""}</style></head>
+<title>${esc(title)} · Work Orders</title><meta name="referrer" content="same-origin"><style>${STYLE}${wide ? WIDE : ""}</style></head>
 <body><main${wide ? ' class="wide"' : ""}><div class="brand">${LOGO}<span>Work Orders</span></div>${wide ? body : `<div class="card">${body}</div>`}${footer ? `<footer>${footer}</footer>` : ""}</main></body></html>`;
 }
 
