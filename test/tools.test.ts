@@ -89,7 +89,7 @@ describe("roles and fields", () => {
     const res = await call(people.lee!, "get_job", { number: mine });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.data.customer_phone).toMatch(/^\(555\)/);
+    expect(res.data.customer_phone).toMatch(/^\(\d{3}\) 555-01\d\d$/);
     expect(res.data.customer_email).toBeUndefined();
     expect(res.data.invoice).toBeUndefined();
     expect(res.data.internal_notes).toBeDefined();

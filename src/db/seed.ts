@@ -211,7 +211,8 @@ export interface SeedOptions {
 }
 
 export async function seed(db: Db, opts: SeedOptions): Promise<void> {
-  const rand = rng(20261207);
+  // One generator per organization, so changing how one is generated leaves the others as they were.
+  let rand = rng(20261207);
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
   const between = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
   const hash = await hashPassword(opts.password ?? SAMPLE_PASSWORD);
@@ -226,7 +227,8 @@ export async function seed(db: Db, opts: SeedOptions): Promise<void> {
       ]);
     }
 
-    for (const org of ORGS) {
+    for (const [index, org] of ORGS.entries()) {
+      rand = rng(20261207 + index);
       await tx.query("insert into orgs (id, name, job_prefix) values ($1, $2, $3)", [
         org.id,
         org.name,
@@ -250,7 +252,7 @@ export async function seed(db: Db, opts: SeedOptions): Promise<void> {
           [
             org.id,
             name,
-            `(555) 01${String(between(0, 99)).padStart(2, "0")}-${String(between(1000, 9999))}`,
+            `(${pick(["303", "406", "503", "720"])}) 555-01${String(between(0, 99)).padStart(2, "0")}`,
             `${name.toLowerCase().replace(/[^a-z]+/g, ".")}@example.com`,
             `${between(12, 980)} ${pick(STREETS)}`,
           ],
@@ -281,7 +283,7 @@ export async function seed(db: Db, opts: SeedOptions): Promise<void> {
                   ? "in_progress"
                   : "scheduled"
                 : "scheduled";
-          const unassigned = offset > 1 && rand() < 0.18;
+          const unassigned = offset >= 1 && rand() < (offset === 1 ? 0.3 : 0.18);
           const assignedTo = unassigned ? null : pick(crew);
           const priority = rand() < 0.1 ? "urgent" : rand() < 0.2 ? "low" : "normal";
           const number = `${org.prefix}-${seq++}`;
