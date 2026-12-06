@@ -33,6 +33,9 @@ interface GrantRow {
   scopes: string[];
   created: string;
   last_used: string | null;
+  /** When and why it was disconnected, for grants revoked in the last 30 days. */
+  revoked: string | null;
+  revoked_reason: string | null;
 }
 
 interface EventRow {
@@ -69,10 +72,12 @@ export function mountSettings(app: Hono, deps: SettingsDeps): void {
         `select g.id, g.org_id, g.client_name, g.client_id, u.name as user_name, g.user_id, g.scopes,
                 to_char(g.created_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') as created,
                 (select to_char(max(a.at) at time zone 'UTC', 'YYYY-MM-DD HH24:MI') from audit_events a
-                 where a.grant_id = g.id) as last_used
+                 where a.grant_id = g.id) as last_used,
+                to_char(g.revoked_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') as revoked, g.revoked_reason
          from grants g join users u on u.id = g.user_id
-         where g.org_id = $1 and g.revoked_at is null and ($2 or g.user_id = $3)
-         order by g.created_at desc`,
+         where g.org_id = $1 and (g.revoked_at is null or g.revoked_at > now() - interval '30 days')
+           and ($2 or g.user_id = $3)
+         order by g.revoked_at is not null, g.created_at desc`,
         [org.id, owner, session.userId],
       );
       const events = owner
@@ -150,11 +155,15 @@ function orgSection(
           ) => `<tr><td>${esc(g.client_name)}</td>${owner ? `<td>${esc(g.user_name)}</td>` : ""}<td>${g.scopes
             .map((s) => `<code>${esc(s)}</code>`)
             .join(" ")}</td><td>${esc(g.created)}</td><td>${esc(g.last_used ?? "never")}</td>
-<td><form class="inline" method="post" action="/settings/revoke"><input type="hidden" name="csrf" value="${esc(csrf)}">
-<input type="hidden" name="grant" value="${esc(g.id)}"><button type="submit">Revoke</button></form></td></tr>`,
+<td>${
+            g.revoked
+              ? `<span class="small muted">Disconnected ${esc(g.revoked)}: ${esc(g.revoked_reason)}</span>`
+              : `<form class="inline" method="post" action="/settings/revoke"><input type="hidden" name="csrf" value="${esc(csrf)}">
+<input type="hidden" name="grant" value="${esc(g.id)}"><button type="submit">Revoke</button></form>`
+          }</td></tr>`,
         )
         .join("")}</table></div>`
-    : `<p class="small muted" style="margin:10px 0 0">No apps connected.</p>`;
+    : `<p class="small muted" style="margin:10px 0 0">No apps connected in the last 30 days.</p>`;
   const eventRows = owner
     ? `<h2 style="margin-top:18px">Recent tool calls</h2>${
         events.length

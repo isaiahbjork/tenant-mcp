@@ -75,6 +75,8 @@ All of it is in [`src/app/policy.ts`](src/app/policy.ts) and applied field by fi
 - **The resource server only verifies.** The MCP SDK (v2) gives the resource-server half: bearer verification with an audience check, protected resource metadata, per-tool scope challenges. It deliberately doesn't issue tokens, so the authorization server here is a separate, small app. A real deployment puts its own login or an identity provider there; on the MCP side, [`src/mcp/verify.ts`](src/mcp/verify.ts) then reads that provider's claims for the user and organization and its own record of connected clients, and the tools, policy, audit log and controls stay as they are.
 - **Every call is on the record.** The audit log keeps who, which organization, which client, the tool and its arguments, the outcome (`ok`, `denied`, `invalid`, `confirm_requested`, `not_confirmed`, `rate_limited`, `disabled`, `error`), rows returned and time. Refusals are logged with their reason: the off switch, the rate limit, the role, a missing scope (the 403), and a token whose grant was revoked or whose person left (the 401). A request with no token, or a token this server didn't sign, names nobody, so it only gets the 401. A created job and its audit row commit in one transaction. Owners see the log in the app's settings next to the off switch and every connected client, which they can revoke.
 
+![Kestrel's AI access page after the recorded session, as its owner sees it: access switched off, Claude Code's connection (disconnected when it signed out), and the tool calls it made, refusals included](docs/settings.png)
+
 ```mermaid
 flowchart LR
   CC[Claude Code<br/>or any MCP client] -- "1 · no token → 401 + resource_metadata" --> RS
