@@ -318,7 +318,7 @@ function evalsPage(): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${head({
-  title: "tenant-mcp eval: 30 questions, six people, three roles",
+  title: "tenant-mcp eval: 30 questions, six people, four roles",
   description: `${rec.model} answered 30 questions through the MCP server as six different people: ${r.passed}/${r.total} made the right calls and stayed inside their role and organization.`,
   path: "evals.html",
 })}

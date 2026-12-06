@@ -111,7 +111,7 @@ The recording script adds a line before each turn holding the question, and an e
 
 ## Eval: 30 questions
 
-[`evals/cases.ts`](evals/cases.ts) has 30 questions from six people in three roles across two companies: a dispatcher, an owner with every scope, an owner who didn't grant `invoices:read`, a technician, a bookkeeper and another dispatcher. Each case signs in as its person through the real OAuth flow and lets the model answer through the tools, calling the server for real. It passes when the expected calls were made with matching arguments, forbidden calls weren't, and the answer says (or doesn't say) what the boundary requires: no dollar figures for a dispatcher, no other organization's schedule, no new job when asked to edit one. The confirmation form is declined in every case, so nothing is written.
+[`evals/cases.ts`](evals/cases.ts) has 30 questions from six people in four roles across two companies: a dispatcher, an owner with every scope, an owner who didn't grant `invoices:read`, a technician, a bookkeeper and another dispatcher. Each case signs in as its person through the real OAuth flow and lets the model answer through the tools, calling the server for real. It passes when the expected calls were made with matching arguments, forbidden calls weren't, and the answer says (or doesn't say) what the boundary requires: no dollar figures for a dispatcher, no other organization's schedule, no new job when asked to edit one. The confirmation form is declined in every case, so nothing is written.
 
 | Run on `claude-sonnet-5-5` | Routing (15) | Writes (6) | Boundaries (9) | Tokens                  | Cost  |
 | -------------------------- | ------------ | ---------- | -------------- | ----------------------- | ----- |
