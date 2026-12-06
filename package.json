@@ -1,0 +1,44 @@
+{
+  "name": "tenant-mcp",
+  "version": "0.1.0",
+  "description": "A remote MCP server for a multi-tenant SaaS: OAuth 2.1 tokens bound to one user in one organization, tenant and role checks in every tool, an audit log, rate limits and an off switch per organization.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "tenant-mcp": "dist/cli.js"
+  },
+  "scripts": {
+    "tenant-mcp": "tsx src/cli.ts",
+    "serve": "tsx src/cli.ts serve",
+    "build": "tsc -p tsconfig.build.json && cp src/db/schema.sql dist/db/schema.sql",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "evals": "tsx evals/run.ts",
+    "site": "tsx scripts/site.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@hono/node-server": "2.1.11",
+    "@modelcontextprotocol/hono": "2.0.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "hono": "4.13.23",
+    "jose": "6.2.19",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "22.18.12",
+    "prettier": "3.6.2",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}
