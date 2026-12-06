@@ -333,7 +333,7 @@ td:nth-child(3){min-width:280px}td:nth-child(4){min-width:240px}
 <header>
   <div>
     <div class="brand">tenant-mcp · tool-use eval</div>
-    <h1>${r.passed} of ${r.total}. <em>Right tool, right arguments, nothing it shouldn't see.</em></h1>
+    <h1>${r.passed} of ${r.total}. <em>The expected calls, inside each person's role and organization.</em></h1>
     <p class="lede">Each question signs in as its person through the real OAuth flow and lets ${esc(rec.model)} answer through the tools, calling the server for real. A case passes when the expected calls were made, the forbidden ones weren't, and the answer says (or doesn't say) what the boundary requires: no dollar amounts for a dispatcher, no other organization's schedule. Writes are declined at the confirmation form, so nothing is created.</p>
   </div>
   <div class="links"><a class="btn primary" href="./">Recorded session</a><a class="btn" href="${REPO}/blob/main/evals/cases.ts">The cases</a></div>
