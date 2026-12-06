@@ -19,7 +19,7 @@ import { score, type RecordedCall } from "./score.ts";
 import { connectAs, startServers } from "../test/helpers.ts";
 
 const DIR = join(new URL(".", import.meta.url).pathname, "recorded");
-/** $ per million tokens, input and output (claude-api skill table, 2026-11-03). */
+/** $ per million tokens, input and output (Anthropic's published API prices, December 2026). */
 const PRICES: Record<string, [number, number]> = {
   "claude-sonnet-5-5": [2, 10],
   "claude-haiku-5-5": [0.1, 0.5],

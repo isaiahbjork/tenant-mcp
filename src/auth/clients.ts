@@ -1,5 +1,5 @@
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { z } from "zod";
 import { one, type Db } from "../db/index.ts";
 import { secret } from "./tokens.ts";
@@ -79,7 +79,10 @@ export interface ClientOptions {
 }
 
 const MAX_DOCUMENT_BYTES = 5 * 1024;
+const MAX_CACHED = 200;
 const cache = new Map<string, { client: Client; until: number }>();
+/** One answer for every network failure, so the error can't be used to map the server's network. */
+const UNREACHABLE = "Couldn't fetch the client's metadata document.";
 
 export async function resolveClient(db: Db, clientId: string, opts: ClientOptions): Promise<Client> {
   if (/^https?:\/\//i.test(clientId)) return fetchMetadataDocument(clientId, opts);
@@ -158,8 +161,8 @@ async function fetchMetadataDocument(clientId: string, opts: ClientOptions): Pro
     redirect: "error",
     signal: AbortSignal.timeout(5000),
     headers: { accept: "application/json" },
-  }).catch((e: Error) => {
-    throw new ClientError(`Couldn't fetch the client's metadata document: ${e.message}`);
+  }).catch(() => {
+    throw new ClientError(UNREACHABLE);
   });
   if (!res.ok) throw new ClientError(`The client's metadata document answered HTTP ${res.status}.`);
   const text = await readCapped(res, MAX_DOCUMENT_BYTES);
@@ -188,7 +191,9 @@ async function fetchMetadataDocument(clientId: string, opts: ClientOptions): Pro
     verifiedHost: url.hostname,
   };
   const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get("cache-control") ?? "")?.[1] ?? 300);
-  cache.set(clientId, { client, until: Date.now() + Math.min(maxAge, 3600) * 1000 });
+  const now = Date.now();
+  for (const [id, entry] of cache) if (entry.until < now || cache.size >= MAX_CACHED) cache.delete(id);
+  cache.set(clientId, { client, until: now + Math.min(maxAge, 3600) * 1000 });
   return client;
 }
 
@@ -235,30 +240,45 @@ export function isLoopbackHost(host: string): boolean {
 }
 
 async function refusePrivateAddress(host: string): Promise<void> {
-  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true }).catch(() => []);
-  if (addresses.length === 0) throw new ClientError(`Couldn't resolve ${host}.`);
-  for (const { address } of addresses) {
-    if (isPrivate(address))
-      throw new ClientError(`${host} resolves to a private address; refusing to fetch it.`);
+  const bare = host.replace(/^\[|\]$/g, "");
+  const addresses = isIP(bare) ? [{ address: bare }] : await lookup(host, { all: true }).catch(() => []);
+  if (addresses.length === 0 || addresses.some(({ address }) => isPrivate(address))) {
+    throw new ClientError(UNREACHABLE);
   }
 }
 
+/** Addresses a metadata document must never be fetched from: private, loopback, link-local, reserved. */
+const NOT_PUBLIC = new BlockList();
+for (const [net, bits] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+] as const) {
+  NOT_PUBLIC.addSubnet(net, bits, "ipv4");
+}
+for (const [net, bits] of [
+  ["::", 127],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["ff00::", 8],
+] as const) {
+  NOT_PUBLIC.addSubnet(net, bits, "ipv6");
+}
+
 export function isPrivate(ip: string): boolean {
-  if (ip.includes(":")) {
-    const v = ip.toLowerCase();
-    if (v.startsWith("::ffff:")) return isPrivate(v.slice(7));
-    return v === "::1" || v === "::" || v.startsWith("fc") || v.startsWith("fd") || v.startsWith("fe80");
-  }
-  const [a, b] = ip.split(".").map(Number) as [number, number];
-  return (
-    a === 10 ||
-    a === 127 ||
-    a === 0 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127)
-  );
+  const v = ip.toLowerCase();
+  if (v.startsWith("::ffff:") && isIP(v.slice(7)) === 4) return isPrivate(v.slice(7));
+  const family = isIP(v);
+  if (family === 0) return true;
+  return NOT_PUBLIC.check(v, family === 6 ? "ipv6" : "ipv4");
 }
 
 async function readCapped(res: Response, max: number): Promise<string> {

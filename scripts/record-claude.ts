@@ -17,7 +17,8 @@
  * only the model, tools, MCP server status and version; progress lines (thinking-token counts, account
  * rate-limit status) are dropped. The server writes its own audit log of the same calls.
  *
- * Each turn runs once. If one fails, read the output rather than re-running.
+ * Every turn is a real model call on the signed-in Claude account, so a failed turn is worth reading
+ * before running the script again: the recording is meant to be one uninterrupted session.
  */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";

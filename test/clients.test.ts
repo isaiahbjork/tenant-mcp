@@ -38,9 +38,16 @@ describe("metadata document fetches stay off private networks", () => {
     "100.64.0.1",
     "::1",
     "fd00::1",
+    "fe80::1",
+    "febf::1",
+    "::",
     "::ffff:10.0.0.1",
+    "198.18.0.1",
+    "224.0.0.251",
+    "ff02::1",
+    "255.255.255.255",
   ])("%s is private", (ip) => expect(isPrivate(ip)).toBe(true));
-  it.each(["160.79.104.10", "8.8.8.8", "2606:4700::1"])("%s is public", (ip) =>
+  it.each(["160.79.104.10", "8.8.8.8", "2606:4700::1", "::ffff:8.8.8.8"])("%s is public", (ip) =>
     expect(isPrivate(ip)).toBe(false),
   );
 });
