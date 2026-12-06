@@ -7,6 +7,7 @@ import type { Config } from "../config.ts";
 import { checkPassword } from "./passwords.ts";
 import { ClientError, redirectAllowed, registerClient, resolveClient, type Client } from "./clients.ts";
 import { chooseOrgPage, consentPage, errorPage, loginPage, type OrgChoice } from "./pages.ts";
+import { mountSettings } from "./settings.ts";
 import { pkceMatches, secret, sha256, signAccessToken, type SigningKey } from "./tokens.ts";
 
 /**
@@ -165,7 +166,7 @@ export function createAuthServer(db: Db, config: Config, key: SigningKey): Hono 
       .trim()
       .toLowerCase();
     const returnTo = String(form.return_to ?? "");
-    if (!returnTo.startsWith("/authorize?"))
+    if (!returnTo.startsWith("/authorize?") && returnTo !== "/settings")
       return c.html(errorPage("Sign-in failed", "Start from the app."), 400);
     const user = await one<{ id: string; password_hash: string }>(
       db,
@@ -365,6 +366,17 @@ export function createAuthServer(db: Db, config: Config, key: SigningKey): Hono 
     );
     if (row) await revokeGrant(row.grant_id, "revoked by the client");
     return c.body(null, 200);
+  });
+
+  mountSettings(app, {
+    db,
+    readSession,
+    loginPage: async (returnTo) =>
+      loginPage({
+        returnTo,
+        clientName: undefined,
+        hints: config.sampleHints ? await sampleHints() : undefined,
+      }),
   });
 
   async function checkAuthRequest(q: Record<string, string>): Promise<Checked> {

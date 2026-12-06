@@ -55,11 +55,30 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);word-break:break-all}
 
 const LOGO = `<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="6" fill="var(--accent)"/><path d="M8 7.5h10M8 12.5h10M8 17.5h6" stroke="var(--accent-ink)" stroke-width="2" stroke-linecap="round"/></svg>`;
 
-function layout(title: string, body: string, footer = ""): string {
+export function layout(title: string, body: string, footer = "", wide = false): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · Work Orders</title><meta name="referrer" content="no-referrer"><style>${STYLE}</style></head>
-<body><main><div class="brand">${LOGO}<span>Work Orders</span></div><div class="card">${body}</div>${footer ? `<footer>${footer}</footer>` : ""}</main></body></html>`;
+<title>${esc(title)} · Work Orders</title><meta name="referrer" content="no-referrer"><style>${STYLE}${wide ? WIDE : ""}</style></head>
+<body><main${wide ? ' class="wide"' : ""}><div class="brand">${LOGO}<span>Work Orders</span></div>${wide ? body : `<div class="card">${body}</div>`}${footer ? `<footer>${footer}</footer>` : ""}</main></body></html>`;
 }
+
+const WIDE = `
+main.wide{max-width:860px}
+main.wide .card{margin-bottom:16px}
+h2{font-size:16px;margin:0 0 4px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--bg)}
+.pill.on{color:var(--accent)}
+.pill.off{color:var(--warn);background:var(--warn-bg)}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:12px}
+td code{font-size:12px}
+.scroll{overflow-x:auto}
+form.inline{display:inline}
+form.inline button{flex:none;padding:5px 10px;font-size:13px}
+.outcome-ok{color:var(--accent)}
+.outcome-no{color:var(--warn)}
+`;
 
 export function loginPage(opts: {
   returnTo: string;
