@@ -1,0 +1,7 @@
+[
+  {
+    "client_id": "work-orders-assistant",
+    "client_name": "Work Orders in-app assistant",
+    "redirect_uris": ["https://app.example.com/assistant/callback"]
+  }
+]

@@ -16,7 +16,7 @@ const HELP = `tenant-mcp: a remote MCP server for a multi-tenant work-order app
 
 Environment: TENANT_MCP_ISSUER (http://localhost:4100), TENANT_MCP_RESOURCE (http://localhost:4200/mcp),
 TENANT_MCP_DATA (.data), TENANT_MCP_TODAY, TENANT_MCP_TIME_ZONE, TENANT_MCP_ACCESS_TOKEN_SECONDS (600),
-TENANT_MCP_REFRESH_TOKEN_DAYS (30).`;
+TENANT_MCP_REFRESH_TOKEN_DAYS (30), TENANT_MCP_CLIENTS (a JSON file of pre-registered clients).`;
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;

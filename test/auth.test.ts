@@ -309,3 +309,26 @@ describe("client ID metadata documents", () => {
     expect(text(await res.text())).toContain("doesn't match the URL");
   });
 });
+
+describe("pre-registered clients", () => {
+  it("loads them from the clients file, and shows them on consent like any other", async () => {
+    const { loadPreregistered } = await import("../src/auth/clients.ts");
+    const n = await loadPreregistered(
+      running.db,
+      JSON.stringify([{ client_id: "desk-app", client_name: "Desk app", redirect_uris: [REDIRECT] }]),
+    );
+    expect(n).toBe(1);
+    const browser = new Browser();
+    const back = await browser.consent(authorizeUrl(running, "desk-app", pkce().challenge), {
+      email: "maya@alder.example",
+    });
+    expect(back.searchParams.get("code")).toBeTruthy();
+    expect(text(browser.pages.at(-1)!)).toContain("Desk app wants to use your Work Orders account");
+    await expect(
+      loadPreregistered(
+        running.db,
+        JSON.stringify([{ client_id: "x y", client_name: "n", redirect_uris: [REDIRECT] }]),
+      ),
+    ).rejects.toThrow(/Bad clients file/);
+  });
+});

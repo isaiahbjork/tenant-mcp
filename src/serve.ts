@@ -2,6 +2,8 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { createAdaptorServer } from "@hono/node-server";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/server";
+import { readFileSync } from "node:fs";
+import { loadPreregistered } from "./auth/clients.ts";
 import { createAuthServer } from "./auth/server.ts";
 import { loadSigningKey, type SigningKey } from "./auth/tokens.ts";
 import { portOf, today, type Config } from "./config.ts";
@@ -37,6 +39,7 @@ export async function start(input: Config, opts: StartOptions = {}): Promise<Run
   const db = opts.db ?? (await openDb(input.dataDir ? join(input.dataDir, "pg") : undefined));
   const config = { ...input };
   if (!(await one(db, "select 1 from orgs limit 1"))) await seed(db, { today: today(config) });
+  if (config.clientsFile) await loadPreregistered(db, readFileSync(config.clientsFile, "utf8"));
   const key = await loadSigningKey(config.dataDir);
   const audit = new AuditLog(db, opts.auditFile);
 

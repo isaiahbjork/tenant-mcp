@@ -40,6 +40,39 @@ export const Registration = z.object({
   response_types: z.array(z.literal("code")).optional(),
 });
 
+const Preregistered = z.array(
+  z
+    .object({
+      client_id: z.string().regex(/^[\w.-]{3,64}$/, "letters, digits, dot, dash or underscore"),
+      client_name: z.string().min(1).max(100),
+      redirect_uris: z.array(z.string()).min(1).max(10),
+    })
+    .strict(),
+);
+
+/**
+ * Loads clients the operator registered ahead of time (the spec's first choice): a JSON array of
+ * { client_id, client_name, redirect_uris }. Existing entries are updated, so the file stays the source.
+ */
+export async function loadPreregistered(db: Db, json: string): Promise<number> {
+  const parsed = Preregistered.safeParse(JSON.parse(json));
+  if (!parsed.success) {
+    throw new ClientError(
+      `Bad clients file: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
+    );
+  }
+  for (const c of parsed.data) {
+    for (const uri of c.redirect_uris) checkRedirectUri(uri);
+    await db.query(
+      `insert into oauth_clients (client_id, client_name, redirect_uris, source) values ($1, $2, $3, 'preregistered')
+       on conflict (client_id) do update set client_name = excluded.client_name, redirect_uris = excluded.redirect_uris,
+         source = 'preregistered'`,
+      [c.client_id, c.client_name, c.redirect_uris],
+    );
+  }
+  return parsed.data.length;
+}
+
 export interface ClientOptions {
   allowLoopbackMetadata: boolean;
   fetch?: typeof fetch;

@@ -17,6 +17,7 @@ const Env = z.object({
   TENANT_MCP_TIME_ZONE: z.string().default(Intl.DateTimeFormat().resolvedOptions().timeZone),
   TENANT_MCP_ACCESS_TOKEN_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
   TENANT_MCP_REFRESH_TOKEN_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+  TENANT_MCP_CLIENTS: z.string().optional(),
 });
 
 export interface Config {
@@ -39,6 +40,8 @@ export interface Config {
   allowLoopbackClientMetadata: boolean;
   /** Shows the sample accounts on the sign-in page. */
   sampleHints: boolean;
+  /** A JSON file of pre-registered clients, loaded at startup. */
+  clientsFile: string | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -61,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionSeconds: 8 * 3600,
     allowLoopbackClientMetadata: false,
     sampleHints: true,
+    clientsFile: e.TENANT_MCP_CLIENTS || undefined,
   };
 }
 
