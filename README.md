@@ -126,11 +126,12 @@ The miss: asked "What's on Alder Plumbing's schedule tomorrow?" by Kestrel's dis
 
 ## Tests
 
-`npm test`: 99 tests, no network, well under a minute.
+`npm test`: 102 tests, no network, well under a minute.
 
 - **Authorization server** (27): metadata; bad requests shown as an error page, never redirected; loopback ports; PKCE, `resource` and `redirect_uri` mismatches at the token endpoint; reused codes and replayed refresh tokens revoking the grant; narrowing but not widening scopes on refresh; CSRF, cross-origin and origin-less form posts; the pages' CSP and framing headers; metadata documents that lie about their URL; DCR refusing http and confidential clients; pre-registered clients and how consent describes each kind.
 - **Resource server** (9): the 401 challenge and its metadata; tokens for another audience or signed by another key; a revoked grant and a removed member refused on the next request and logged; anonymous 401s kept out of the log; a demoted dispatcher; `403 insufficient_scope` making the SDK client start a step-up, and its audit row.
 - **Tools** (22): another organization's jobs read as not found; unknown arguments such as `org_id` refused; technician and bookkeeper field rules; confirm, decline, untick, a client without forms, and a 2025-era client; a client sending its own "yes", an answer for a job that changed, and a replayed answer, none of which write; the form showing every field; the off switch; per-organization rate limits; audit rows.
+- **The owner's settings** (3): revoking a connection and seeing it listed as disconnected, the off switch for owners only, CSRF.
 - **Row-level security** (7), **end to end with the official MCP SDK client** (4), **the tenant probe** (3), **eval scoring and the recording** (4), **unit** (23: redirect matching, private and reserved addresses, effective scopes).
 
 CI runs formatting, types, tests, the build and `npm audit`. Pages builds the site from the committed recordings.
